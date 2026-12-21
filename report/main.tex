@@ -1,0 +1,128 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+
+\begin{document}
+
+\title{Predicting 5G Throughput: Machine Learning Beats Simple Rules Only a Few Seconds Ahead}
+
+\author{\IEEEauthorblockN{Habiba BAALI and Inasse AMIRA}
+\IEEEauthorblockA{MADRE project, Sorbonne Universit\'e, Paris, France}}
+
+\maketitle
+
+\begin{abstract}
+Video streaming and other adaptive applications choose their sending rate from a prediction of the throughput they will receive in the next seconds, but 5G throughput changes quickly, especially for moving users. Using 21 real download traces from a commercial Irish 5G network~\cite{raca2020}, we compare simple rules, linear regression, tree models and neural networks (MLP, LSTM) for predicting throughput 1 to 10 seconds ahead, for static and driving users. Repeating the last measured value is surprisingly hard to beat one second ahead: machine learning reduces the error by 16\% for static users and gives no significant gain in a car. From 3 seconds on, tree models clearly win, cutting the error by 42\% (static) and 21\% (driving) at 5 seconds, and these results also hold on recordings never seen during training. Adding radio metrics such as signal strength and quality does not improve any model. Simple tree models using throughput history are therefore enough for prediction a few seconds ahead.
+\end{abstract}
+
+\begin{IEEEkeywords}
+5G, throughput prediction, machine learning, adaptive video streaming
+\end{IEEEkeywords}
+
+
+\section{Introduction}
+Many network applications need to know how much throughput they will get in the near future. A DASH video player chooses the quality of the next segment from this estimate, a congestion control algorithm sets its sending rate, and an edge application decides whether to offload a task. A prediction that is too high causes video stalls; one that is too low wastes capacity. In 5G this is difficult: throughput varies strongly from one second to the next, with handovers, changing radio conditions and fallback to 4G or 3G when the user moves.
+
+Raca et al.~\cite{raca2020} published one of the first public 5G datasets, with throughput together with channel and context metrics, arguing that researchers should look ``beyond throughput''. Their paper releases data but trains no prediction model. Related work~\cite{biernacki2024} uses LSTM networks on two traces of the same dataset.
+
+\textbf{Contribution.} Unlike Raca et al., who only publish the measurements, we use their traces to measure \emph{how far ahead} throughput can be predicted, and whether their radio metrics help. We (i)~build a leakage-free evaluation on all 21 download traces, (ii)~compare two baselines and five models for static and driving users, (iii)~vary the horizon from 1 to 10\,s, (iv)~test the radio features, and (v)~check robustness with confidence intervals and a leave-one-trace-out test. Our code is public.\footnote{Code: \url{https://github.com/BaaliHabiba/madre-5g-throughput-prediction}}
+
+\section{Background and related work}
+The dataset~\cite{raca2020} was recorded in Cork (Ireland) between November 2019 and February 2020 with the Android app G-NetTrack Pro, on a major operator's non-standalone 5G network. It contains 83 traces (about 52 hours) for static and driving users, during file downloads and Netflix/Amazon Prime streaming. Each sample (about one per second) gives downlink/uplink throughput, channel metrics (RSRP, RSRQ, SNR, CQI), GPS position and speed, cell ID and network mode. The same team released a similar 4G dataset~\cite{raca2018}.
+
+Biernacki~\cite{biernacki2022} used LSTM networks to predict 4G/5G throughput for adaptive video, and later~\cite{biernacki2024} grouped similar trace segments by clustering and trained one LSTM per cluster. That study predicts the average throughput of the next 4\,s from 4-second samples, uses only throughput as input, and evaluates on four traces (two from~\cite{raca2020}). We work at 1-second resolution on all download traces, test several horizons, add radio features, and compare with simpler models.
+
+\section{Data and method}
+\textbf{Data.} We use the 21 \emph{Download} traces (5 static, 16 driving; 15{,}617 and 27{,}190 samples after cleaning). During a continuous download the measured throughput reflects what the network offers; in the video traces, the player's on/off behaviour also shapes it. Static users stay on 5G, while driving users are on 5G only 51\% of the time. Median throughput is 29.4\,Mbps (static) and 8.1\,Mbps (driving). Fig.~\ref{fig:traces} shows how fast it varies. Preprocessing: \texttt{DL\_bitrate} is converted from kbps to Mbps; missing radio values are filled with the previous value; remaining empty rows are dropped.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figures/traces.pdf}
+\caption{5G throughput changes sharply from second to second, with drops close to 0, especially for a driving user.}
+\label{fig:traces}
+\end{figure}
+
+\textbf{Prediction task.} A sliding window turns each trace into samples: the input is the last $W$ throughput values $[T_{t-W+1},\dots,T_t]$ and the target is $T_{t+h}$. We use $W=10$ unless stated, and $h\in\{1,3,5,10\}$\,s. Windows never cross two traces. For the radio experiment, the last $W$ values of RSRP, RSRQ, SNR, CQI, speed and a 5G flag are added (70 features).
+
+\textbf{Split.} Neighbouring windows share 9 of 10 values, so a random split would leak almost identical samples into the test set. Instead, the first 70\% of each trace is used for training and the last 30\% for testing. In the leave-one-trace-out test, the model is trained on all traces but one and tested on that unseen trace, for every trace.
+
+\textbf{Models.} Baselines: \emph{last value} ($\hat T_{t+h}=T_t$) and the moving average of the window. Models: Ridge regression, Random Forest (100 trees), Gradient Boosting, an MLP (64--32 units) and an LSTM (32 units, Adam, 15 epochs). Inputs of Ridge, MLP and LSTM are standardized with statistics of the training set only; tree models need no scaling. Predictions are clipped at 0.
+
+\textbf{Metrics.} MAE, RMSE and $R^2$ on the test set. To test whether a gain over the last value is significant, we compute a 95\% confidence interval of the MAE difference with a block bootstrap (60\,s blocks, 5{,}000 resamples).
+
+\section{Results}
+\textbf{One second ahead.} Table~\ref{tab:h1} shows that the last value is a strong baseline ($R^2\approx0.7$), and the moving average is much worse because it lags behind every change. For static users, tree models reduce the MAE by 16\% (bootstrap 95\% CI of the gain: 2.8 to 5.0\,Mbps). For driving users the MAE gain is not significant (CI $-0.4$ to $+0.2$\,Mbps), although RMSE drops by 14\%: the models make fewer large errors. Ridge is not better than the last value. The LSTM beats the last value for static users but stays behind the tree models; with about 11{,}000 training windows, the dataset is small for deep learning.
+
+\begin{table}[!t]
+\centering
+\caption{One second ahead ($W=10$, $h=1$): tree models win for static users, but nothing clearly beats the last value while driving.}
+\label{tab:h1}
+\small
+\begin{tabular}{lcccc}
+\toprule
+& \multicolumn{2}{c}{Static} & \multicolumn{2}{c}{Driving}\\
+Model & MAE & $R^2$ & MAE & $R^2$\\
+\midrule
+Last value & 23.80 & 0.68 & 9.23 & 0.75\\
+Moving average & 47.72 & 0.27 & 19.50 & 0.34\\
+Ridge & 24.66 & 0.75 & 10.37 & 0.78\\
+Random Forest & 20.00 & \textbf{0.83} & \textbf{9.12} & \textbf{0.81}\\
+Gradient Boosting & \textbf{19.94} & \textbf{0.83} & 9.35 & \textbf{0.81}\\
+MLP & 21.44 & 0.81 & 9.48 & \textbf{0.81}\\
+LSTM & 22.08 & 0.80 & 10.20 & 0.79\\
+\bottomrule
+\end{tabular}
+\\[2pt]{\footnotesize MAE in Mbps.}
+\end{table}
+
+\textbf{Further ahead.} Fig.~\ref{fig:horizon} shows that the advantage of machine learning grows with the horizon. At $h=5$\,s, Random Forest reduces the MAE by 42\% for static users (37.1 vs.\ 64.1\,Mbps) and by 21\% for driving users (19.1 vs.\ 24.3\,Mbps). From $h=3$\,s, the last value has a negative $R^2$ (worse than predicting the mean), while Random Forest keeps $R^2$ between 0.47 and 0.64 (static) and 0.29 and 0.56 (driving). Gradient Boosting gives almost the same results as Random Forest.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figures/horizon.pdf}
+\caption{The further ahead we predict, the more Random Forest beats the last value: at 5\,s its error is 42\% lower for static users and 21\% lower for driving users.}
+\label{fig:horizon}
+\end{figure}
+
+\textbf{Radio metrics.} Adding the radio features changes the MAE of the tree models by less than 0.5\,Mbps (Table~\ref{tab:robust}) and makes the MLP worse (more inputs for the same amount of data). We see three reasons: radio metrics change more slowly than throughput, so recent throughput already reflects them; they are less complete when the phone falls back to 4G/3G; and the dataset has no measure of cell load.
+
+\textbf{Robustness.} A longer history helps the tree models (static Random Forest: 27.4\,Mbps with $W=1$, 20.0 with $W=10$, 19.3 with $W=20$). On recordings never seen during training (Table~\ref{tab:robust}), the gains are slightly smaller, as expected for a harder test, but the conclusions are unchanged: no real gain at 1\,s in a car (Random Forest wins on 7 of 15 traces), and clear gains at 5\,s.
+
+\begin{table}[!t]
+\centering
+\caption{Radio metrics do not help (top), and the results hold on unseen recordings (bottom). Random Forest, $W=10$.}
+\label{tab:robust}
+\small
+\begin{tabular}{lcc}
+\toprule
+\multicolumn{3}{l}{\emph{MAE (Mbps), $h=1$: throughput only vs.\ + radio}}\\
+& Static & Driving\\
+\midrule
+Throughput only & 20.00 & 9.12\\
++ radio metrics & 20.48 & 9.28\\
+\midrule
+\multicolumn{3}{l}{\emph{Leave-one-trace-out: MAE gain vs.\ last value (traces won)}}\\
+& Static & Driving\\
+\midrule
+$h=1$\,s & 13\% (5/5) & 2\% (7/15)\\
+$h=5$\,s & 38\% (5/5) & 23\% (12/15)\\
+\bottomrule
+\end{tabular}
+\\[2pt]{\footnotesize One driving trace is too short to be tested alone.}
+\end{table}
+
+\section{Conclusion}
+On real 5G traces, repeating the last value is a strong predictor one second ahead, and machine learning only clearly pays off a few seconds ahead, which is the time scale of video segment decisions. Tree models using throughput history are enough: radio metrics and an LSTM do not improve the prediction on this dataset. These conclusions are limited by the data: one operator and one city, early non-standalone 5G, few traces, application-level throughput, irregular sampling and no cell-load information. We also used default model parameters. Future work includes reproducing the 4-second clustering setup of~\cite{biernacki2024} on all traces, tuning the LSTM for longer horizons, testing on traces from other 5G networks, and using the predictor inside a real bitrate adaptation algorithm.
+
+\begin{thebibliography}{4}
+\bibitem{raca2020} D.~Raca, D.~Leahy, C.~J.~Sreenan, and J.~J.~Quinlan, ``Beyond throughput, the next generation: a 5G dataset with channel and context metrics,'' in \emph{Proc. ACM Multimedia Systems Conf. (MMSys)}, 2020, pp.~303--308.
+\bibitem{biernacki2024} A.~Biernacki, ``Throughput prediction of 5G network based on trace similarity for adaptive video,'' \emph{Applied Sciences}, vol.~14, no.~5, art.~1962, 2024.
+\bibitem{biernacki2022} A.~Biernacki, ``Improving streaming video with deep learning-based network throughput prediction,'' \emph{Applied Sciences}, vol.~12, no.~20, art.~10274, 2022.
+\bibitem{raca2018} D.~Raca, J.~J.~Quinlan, A.~H.~Zahran, and C.~J.~Sreenan, ``Beyond throughput: a 4G LTE dataset with channel and context metrics,'' in \emph{Proc. ACM Multimedia Systems Conf. (MMSys)}, 2018.
+\end{thebibliography}
+
+\end{document}
